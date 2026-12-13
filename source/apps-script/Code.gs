@@ -1,0 +1,101 @@
+/**
+ * NAITE 건강차트 — 구글 드라이브 저장 서버 (앱스 스크립트)
+ *
+ * 하는 일: 앱에서 입력한 건강 기록을 내 구글 드라이브 「건강차트」 폴더의
+ *          health-data.json 에 저장하고, 다른 기기(폰·PC)에서 다시 꺼내 줍니다.
+ *          하루 한 번 「백업」 폴더에 날짜별 사본도 남깁니다(최근 60개 유지).
+ *          파일은 비공개라 나만 볼 수 있어요.
+ *
+ * 처음 한 번:
+ *   1) 위 메뉴에서 함수 setup 을 골라 ▶실행 → 권한 허용
+ *   2) 실행 로그에 나온 「연결 키」를 복사
+ *   3) 배포 → 새 배포 → 유형: 웹 앱 / 실행 계정: 나 / 액세스: 모든 사용자 → 배포
+ *   4) 나온 웹 앱 주소(…/exec)와 연결 키를 건강차트 앱의 「구글 드라이브」에 붙여 넣기
+ */
+
+const FOLDER_NAME = '건강차트';
+const DATA_FILE = 'health-data.json';
+const KEEP_BACKUPS = 60;
+
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+  let key = props.getProperty('KEY');
+  if (!key) {
+    key = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+    props.setProperty('KEY', key);
+  }
+  const root = rootFolder_();
+  backupFolder_();
+  Logger.log('준비 끝! 드라이브 폴더: ' + root.getUrl());
+  Logger.log('연결 키: ' + key);
+}
+
+function doGet() {
+  return out_({ ok: true, app: 'health', msg: '건강차트 서버가 켜져 있어요.' });
+}
+
+function doPost(e) {
+  try {
+    const req = JSON.parse(e.postData.contents || '{}');
+    const key = PropertiesService.getScriptProperties().getProperty('KEY');
+    if (!key || req.key !== key) return out_({ ok: false, error: 'key' });
+    switch (req.op) {
+      case 'ping':
+        return out_({ ok: true, folder: rootFolder_().getUrl() });
+      case 'getData': {
+        const f = findByName_(rootFolder_(), DATA_FILE);
+        if (!f) return out_({ ok: true, data: null });
+        return out_({ ok: true, data: JSON.parse(f.getBlob().getDataAsString() || 'null') });
+      }
+      case 'putData': {
+        const lock = LockService.getScriptLock();
+        lock.waitLock(20000);
+        try {
+          const folder = rootFolder_();
+          const text = JSON.stringify(req.data || {});
+          const f = findByName_(folder, DATA_FILE);
+          if (f) f.setContent(text); else folder.createFile(DATA_FILE, text, 'application/json');
+          dailyBackup_(text);
+        } finally {
+          lock.releaseLock();
+        }
+        return out_({ ok: true, at: new Date().toISOString() });
+      }
+      default:
+        return out_({ ok: false, error: 'op' });
+    }
+  } catch (err) {
+    return out_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+function dailyBackup_(text) {
+  const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Seoul', 'yyyy-MM-dd');
+  const name = 'health-' + day + '.json';
+  const folder = backupFolder_();
+  const f = findByName_(folder, name);
+  if (f) { f.setContent(text); return; }
+  folder.createFile(name, text, 'application/json');
+  const files = [];
+  const it = folder.getFiles();
+  while (it.hasNext()) files.push(it.next());
+  files.sort((a, b) => b.getName().localeCompare(a.getName()));
+  files.slice(KEEP_BACKUPS).forEach(x => x.setTrashed(true));
+}
+
+function rootFolder_() {
+  const it = DriveApp.getFoldersByName(FOLDER_NAME);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);
+}
+function backupFolder_() {
+  const root = rootFolder_();
+  const it = root.getFoldersByName('백업');
+  return it.hasNext() ? it.next() : root.createFolder('백업');
+}
+function findByName_(folder, name) {
+  const it = folder.getFilesByName(name);
+  return it.hasNext() ? it.next() : null;
+}
+function out_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
