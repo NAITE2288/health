@@ -1129,7 +1129,7 @@ function WeightTab({ data, onAdd, onRemove, onGoal }) {
         <div className="flex gap-2 flex-wrap">
           {stat("지금", last ? `${last.kg.toFixed(1)}kg` : "—")}
           {stat(`${RANGES.find((r) => r.key === range).label} 변화`, first && last ? `${diff > 0 ? "+" : ""}${diff}kg` : "—", diff < 0 ? C.forestMid : diff > 0 ? C.alert : C.ink)}
-          {stat("목표까지", goal && last ? `${Math.round((last.kg - goal) * 10) / 10}kg` : "목표 없음")}
+          {stat("목표까지", goal && last ? (last.kg > goal ? `${(last.kg - goal).toFixed(1)}kg` : "달성! 🎉") : "목표 없음")}
         </div>
         <div className="flex gap-1.5 mt-3">
           {RANGES.map((r) => (
