@@ -15,7 +15,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { searchFoods } from "./foods.js";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown
 } from "lucide-react";
 
 /* ---------- design tokens (NAITE 채널 대표색) ---------- */
@@ -439,6 +439,25 @@ export default function HealthManager() {
       setLoading(false);
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    // 「한 번에 넣기」 링크(#add=…): 주소 뒤 # 부분은 서버로 가지 않고 이 기기에서만 읽어요
+    try {
+      const m = location.hash.match(/^#add=(.+)$/);
+      if (m) {
+        const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const inc = { ...emptyData(), ...JSON.parse(new TextDecoder().decode(bytes)) };
+        const { next, added } = mergeData(dataRef.current, inc);
+        DATE_KEYS.forEach((k) => next[k].sort(byDateDesc));
+        dataRef.current = next;
+        setData(next);
+        store.set(next);
+        history.replaceState(null, "", location.pathname + location.search);
+        if ((inc.insurance || []).length) setTab("insurance");
+        setNotice({ ok: true, text: added ? `${added}건을 넣었어요.` : "이미 들어가 있는 내용이에요." });
+      }
+    } catch {
+      setNotice({ ok: false, text: "링크 내용을 읽지 못했어요." });
+    }
     if (drv.on) syncNow();
     // 다른 기기에서 입력한 기록을 받아 오기: 앱으로 돌아올 때·인터넷이 다시 될 때
     const onShow = () => { if (document.visibilityState === "visible") syncNow(); };
@@ -1395,56 +1414,116 @@ function HospitalTab({ data, onAdd, onRemove }) {
 /* ---------- insurance ---------- */
 
 function InsuranceTab({ data, onAdd, onRemove }) {
-  const [form, setForm] = useState({ company: "", productName: "", type: "", premium: "", paymentDay: "", renewalDate: "", coverage: "" });
+  const empty = { company: "", productName: "", type: "", premium: "", paymentDay: "", renewalDate: "", coverage: "" };
+  const [form, setForm] = useState(empty);
+  const [open, setOpen] = useState(null);
+  const [adding, setAdding] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const total = data.reduce((s, i) => s + Number(i.premium || 0), 0);
 
   const submit = () => {
     if (!form.company) return;
     onAdd(form);
-    setForm({ company: "", productName: "", type: "", premium: "", paymentDay: "", renewalDate: "", coverage: "" });
+    setForm(empty);
+    setAdding(false);
   };
 
   return (
     <div>
-      <SectionHeader title="보장성 보험" sub="가입한 보험의 보장 내용과 납입·갱신일을 관리해요" />
-      <Card>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Field label="보험사"><input className={inputCls} style={inputStyle} value={form.company} onChange={set("company")} /></Field>
-          <Field label="상품명"><input className={inputCls} style={inputStyle} value={form.productName} onChange={set("productName")} /></Field>
-          <Field label="보험 종류"><input className={inputCls} style={inputStyle} placeholder="실비, 암, 종신…" value={form.type} onChange={set("type")} /></Field>
-          <Field label="월 납입액(원)"><input type="number" className={inputCls} style={inputStyle} value={form.premium} onChange={set("premium")} /></Field>
-          <Field label="납입일(매월)"><input type="number" className={inputCls} style={inputStyle} placeholder="예: 15" value={form.paymentDay} onChange={set("paymentDay")} /></Field>
-          <Field label="다음 갱신일"><input type="date" className={inputCls} style={inputStyle} value={form.renewalDate} onChange={set("renewalDate")} /></Field>
+      <SectionHeader title="보장성 보험" sub="보험을 누르면 보장 내역이 펼쳐져요" />
+
+      {data.length > 0 && (
+        <div className="rounded-2xl p-4 mb-3" style={{ background: C.forest, color: C.cream }}>
+          <div style={{ fontSize: 12, color: C.creamSoft }}>매달 내는 보험료 ({data.length}건)</div>
+          <div style={{ fontSize: 28, fontWeight: 900, letterSpacing: -0.5 }}>
+            {total.toLocaleString()}
+            <span style={{ fontSize: 14, fontWeight: 500, color: C.creamSoft, marginLeft: 4 }}>원</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {data.map((i) => (
+              <span key={i.id} className="px-2 py-0.5 rounded-full" style={{ background: "rgba(255,255,255,0.12)", fontSize: 11, color: C.creamSoft }}>
+                {i.company} {Number(i.premium || 0).toLocaleString()}
+              </span>
+            ))}
+          </div>
         </div>
-        <div className="mt-3">
-          <Field label="주요 보장 내용">
-            <textarea className={inputCls + " w-full"} style={inputStyle} rows={2} value={form.coverage} onChange={set("coverage")} />
-          </Field>
-        </div>
-        <button onClick={submit} className="mt-3 flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md text-white" style={{ background: C.brass }}>
-          <Plus size={14} /> 보험 추가
-        </button>
-      </Card>
-      <div className="mt-4">
-        {data.length === 0 ? (
-          <EmptyState text="등록된 보험이 없어요" />
-        ) : (
-          data.map((i) => (
-            <RowItem key={i.id} onDelete={() => onRemove(i.id)}>
-              <div className="text-sm">
-                <div className="flex items-center gap-3">
-                  <span className="px-1.5 py-0.5 rounded text-xs shrink-0" style={{ background: C.brassSoft, color: C.brass, fontFamily: "'IBM Plex Mono', monospace" }}>
-                    {ddayLabel(dday(i.renewalDate))}
+      )}
+
+      {data.length === 0 ? (
+        <EmptyState text="등록된 보험이 없어요" />
+      ) : (
+        data.map((i) => {
+          const on = open === i.id;
+          const lines = String(i.coverage || "").split("\n").map((x) => x.trim()).filter(Boolean);
+          return (
+            <div key={i.id} className="rounded-2xl mb-2 overflow-hidden" style={{ background: "#fff", border: `1px solid ${on ? C.forestMid : C.line}` }}>
+              <button onClick={() => setOpen(on ? null : i.id)} className="w-full text-left px-4 py-3 flex items-center gap-3">
+                <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 36, height: 36, background: C.tealSoft, color: C.forestMid }}>
+                  <ShieldCheck size={18} />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate" style={{ fontWeight: 700, color: C.ink, fontSize: 15 }}>{i.company}</span>
+                  <span className="block truncate" style={{ color: C.inkSoft, fontSize: 12 }}>{i.productName || i.type}</span>
+                </span>
+                <span className="text-right shrink-0">
+                  <span className="block" style={{ fontWeight: 900, color: C.ink, fontSize: 15 }}>{Number(i.premium || 0).toLocaleString()}원</span>
+                  <span className="block" style={{ color: C.inkSoft, fontSize: 11 }}>
+                    {i.renewalDate ? `갱신 ${ddayLabel(dday(i.renewalDate))}` : "매달"}
                   </span>
-                  <span style={{ fontWeight: 700, color: C.ink }}>{i.company} · {i.productName}</span>
-                  <span style={{ color: C.inkSoft }}>{i.type} · 월 {Number(i.premium || 0).toLocaleString()}원 ({i.paymentDay}일)</span>
+                </span>
+                <ChevronDown size={16} color={C.inkSoft} style={{ transform: on ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+              </button>
+              {on && (
+                <div className="px-4 pb-4" style={{ borderTop: `1px solid ${C.line}` }}>
+                  <div className="grid grid-cols-2 gap-2 mt-3" style={{ fontSize: 12 }}>
+                    <div><span style={{ color: C.inkSoft }}>보험 종류</span><br /><b style={{ color: C.ink }}>{i.type || "—"}</b></div>
+                    <div><span style={{ color: C.inkSoft }}>월 보험료</span><br /><b style={{ color: C.ink }}>{Number(i.premium || 0).toLocaleString()}원{i.paymentDay ? ` (매월 ${i.paymentDay}일)` : ""}</b></div>
+                    {i.renewalDate && <div><span style={{ color: C.inkSoft }}>다음 갱신·만기</span><br /><b style={{ color: C.ink }}>{i.renewalDate}</b></div>}
+                  </div>
+                  {lines.length > 0 && (
+                    <div className="mt-3 rounded-xl p-3" style={{ background: C.ivory }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: C.forestMid, marginBottom: 6 }}>보장 내역</div>
+                      {lines.map((l, k) => (
+                        <div key={k} className="flex gap-2" style={{ fontSize: 13, color: C.ink, lineHeight: 1.7 }}>
+                          <span style={{ color: C.forestMid }}>•</span>
+                          <span>{l}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button onClick={() => { if (confirm(`${i.company} 보험을 목록에서 지울까요?`)) onRemove(i.id); }} className="mt-3 flex items-center gap-1 text-xs" style={{ color: C.alert, opacity: 0.8 }}>
+                    <Trash2 size={13} /> 이 보험 지우기
+                  </button>
                 </div>
-                {i.coverage && <div className="text-xs mt-1" style={{ color: C.inkSoft }}>{i.coverage}</div>}
-              </div>
-            </RowItem>
-          ))
-        )}
-      </div>
+              )}
+            </div>
+          );
+        })
+      )}
+
+      <button onClick={() => setAdding(!adding)} className="mt-3 flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md border" style={{ borderColor: C.line, color: C.forestMid, background: "#fff" }}>
+        <Plus size={14} /> 보험 직접 추가
+      </button>
+      {adding && (
+        <Card style={{ marginTop: 8 }}>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="보험사"><input className={inputCls} style={inputStyle} value={form.company} onChange={set("company")} /></Field>
+            <Field label="상품명"><input className={inputCls} style={inputStyle} value={form.productName} onChange={set("productName")} /></Field>
+            <Field label="보험 종류"><input className={inputCls} style={inputStyle} placeholder="실비, 암, 종신…" value={form.type} onChange={set("type")} /></Field>
+            <Field label="월 납입액(원)"><input type="number" className={inputCls} style={inputStyle} value={form.premium} onChange={set("premium")} /></Field>
+            <Field label="납입일(매월)"><input type="number" className={inputCls} style={inputStyle} placeholder="예: 15" value={form.paymentDay} onChange={set("paymentDay")} /></Field>
+            <Field label="다음 갱신일"><input type="date" className={inputCls} style={inputStyle} value={form.renewalDate} onChange={set("renewalDate")} /></Field>
+          </div>
+          <div className="mt-3">
+            <Field label="보장 내용 (한 줄에 하나씩)">
+              <textarea rows={4} className={inputCls} style={inputStyle} value={form.coverage} onChange={set("coverage")} />
+            </Field>
+          </div>
+          <button onClick={submit} className="mt-3 flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md text-white" style={{ background: C.teal }}>
+            <Plus size={14} /> 보험 추가
+          </button>
+        </Card>
+      )}
     </div>
   );
 }
