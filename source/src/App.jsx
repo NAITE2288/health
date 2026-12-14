@@ -15,7 +15,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { searchFoods } from "./foods.js";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown, CalendarClock, Droplet
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown, CalendarClock, Droplet, TrendingDown
 } from "lucide-react";
 
 /* ---------- design tokens (NAITE 채널 대표색) ---------- */
@@ -85,6 +85,7 @@ const emptyData = () => ({
   hospital: [],
   insurance: [],
   water: [],
+  weight: [],
 });
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -179,7 +180,7 @@ function mergeData(cur, inc) {
 
 const DRIVE_URL = "health-drive-url";
 const DRIVE_KEY = "health-drive-key";
-const DATE_KEYS = ["exercise", "diet", "sleep", "checkups", "inbody"];
+const DATE_KEYS = ["exercise", "diet", "sleep", "checkups", "inbody", "weight"];
 const drv = {
   get url() { return localStorage.getItem(DRIVE_URL) || ""; },
   get key() { return localStorage.getItem(DRIVE_KEY) || ""; },
@@ -555,8 +556,9 @@ export default function HealthManager() {
     setNotice({ ok: true, text: "연결을 끊었어요. 드라이브에 저장된 기록은 그대로 남아 있어요." });
   };
 
-  const setWaterGoal = (ml) =>
-    persist({ ...dataRef.current, settings: { ...(dataRef.current.settings || {}), waterGoal: ml || 0, at: new Date().toISOString() } });
+  const setSetting = (k, v) =>
+    persist({ ...dataRef.current, settings: { ...(dataRef.current.settings || {}), [k]: v || 0, at: new Date().toISOString() } });
+  const setWaterGoal = (ml) => setSetting("waterGoal", ml);
   const addWater = (ml) => addItem("water", { date: todayStr(), time: nowHM(), ml: String(ml) });
 
   const addItem = (key, item) => {
@@ -599,6 +601,7 @@ export default function HealthManager() {
     { key: "diet", label: "식단 기록", icon: Utensils },
     { key: "sleep", label: "수면 기록", icon: Moon },
     { key: "water", label: "물 섭취", icon: Droplet },
+    { key: "weight", label: "체중", icon: TrendingDown },
     { key: "inbody", label: "인바디", icon: Scale },
     { key: "checkup", label: "건강검진", icon: Stethoscope },
     { key: "hospital", label: "병원 진료", icon: HeartPulse },
@@ -786,10 +789,18 @@ export default function HealthManager() {
         }
       >
         {tab === "dashboard" && (
-          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} sync={sync} onWater={addWater} openWater={() => setTab("water")} />
+          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} sync={sync} onWater={addWater} openWater={() => setTab("water")} openWeight={() => setTab("weight")} />
         )}
         {tab === "exercise" && <ExerciseTab data={data.exercise} onAdd={(i) => addItem("exercise", i)} onRemove={(id) => removeItem("exercise", id)} />}
         {tab === "diet" && <DietTab data={data.diet} onAdd={(i) => addItem("diet", i)} onRemove={(id) => removeItem("diet", id)} />}
+        {tab === "weight" && (
+          <WeightTab
+            data={data}
+            onAdd={(i) => addItem("weight", i)}
+            onRemove={(id) => removeItem("weight", id)}
+            onGoal={(kg) => setSetting("weightGoal", kg)}
+          />
+        )}
         {tab === "water" && (
           <WaterTab
             data={data}
@@ -851,7 +862,7 @@ const chip = { display: "inline-block", fontSize: 11, padding: "2px 9px", border
 const ddayStyle = { display: "inline-block", fontSize: 24, fontWeight: 500, fontFamily: "'IBM Plex Mono', monospace", color: C.forestDeep, background: C.yellow, padding: "2px 12px", borderRadius: 10, lineHeight: 1.3 };
 const dEmpty = (t) => <div style={{ ...small, fontSize: 13, padding: "10px 0" }}>{t}</div>;
 
-function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync, onWater, openWater }) {
+function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync, onWater, openWater, openWeight }) {
   const totalMin = weekExercise.reduce((s, e) => s + Number(e.duration || 0), 0);
   const totalKcal = weekExercise.reduce((s, e) => s + Number(e.calories || 0), 0);
   const lastCheckup = data.checkups[0];
@@ -955,22 +966,29 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
           )}
         </DashCard>
 
-        <DashCard icon={Scale} label="최근 인바디">
-          {lastInbody ? (
-            <>
-              <div style={big}>
-                {lastInbody.weight || "—"}
-                <span style={unit}>kg</span>
-              </div>
-              <span style={chip}>
-                {lastInbody.date}
-                {lastInbody.bodyFat ? ` · 체지방 ${lastInbody.bodyFat}%` : ""}
-                {lastInbody.muscleMass ? ` · 골격근 ${lastInbody.muscleMass}kg` : ""}
-              </span>
-            </>
-          ) : (
-            dEmpty("인바디 기록을 추가해보세요")
-          )}
+        <DashCard icon={TrendingDown} label="체중">
+          {(() => {
+            const ws = weightSeries(data);
+            const last = ws[ws.length - 1];
+            const cut = localDate(new Date(Date.now() - 31 * 86400000));
+            const m = ws.filter((p) => p.date >= cut);
+            const d = m.length > 1 ? Math.round((last.kg - m[0].kg) * 10) / 10 : null;
+            return last ? (
+              <button onClick={openWeight} style={{ textAlign: "left", width: "100%", background: "none" }}>
+                <div style={big}>
+                  {last.kg}
+                  <span style={unit}>kg</span>
+                </div>
+                <span style={chip}>
+                  {last.date}
+                  {d !== null ? ` · 한 달 ${d > 0 ? "+" : ""}${d}kg` : ""}
+                  {lastInbody && lastInbody.bodyFat ? ` · 체지방 ${lastInbody.bodyFat}%` : ""}
+                </span>
+              </button>
+            ) : (
+              dEmpty("체중 탭에서 기록해보세요")
+            );
+          })()}
         </DashCard>
 
         <DashCard icon={Stethoscope} label="최근 건강검진">
@@ -1003,6 +1021,150 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
             dEmpty("등록된 보험이 없어요")
           )}
         </DashCard>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- weight ---------- */
+
+// 체중 기록 + 인바디 체중을 합쳐 날짜순으로 (같은 날은 체중 기록 우선)
+function weightSeries(data) {
+  const m = new Map();
+  (data.inbody || []).forEach((x) => { if (Number(x.weight) && x.date) m.set(x.date, { date: x.date, kg: Number(x.weight), src: "인바디" }); });
+  (data.weight || []).forEach((x) => { if (Number(x.kg) && x.date) m.set(x.date, { date: x.date, kg: Number(x.kg), src: "체중" }); });
+  return [...m.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function WeightChart({ points, goal }) {
+  const W = 420, H = 230, P = { l: 38, r: 10, t: 16, b: 26 };
+  if (points.length === 0) return <EmptyState text="체중을 기록하면 그래프가 나와요" />;
+  const ks = points.map((p) => p.kg).concat(goal ? [goal] : []);
+  let lo = Math.min(...ks), hi = Math.max(...ks);
+  if (hi - lo < 2) { lo -= 1; hi += 1; }
+  lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+  const t0 = new Date(points[0].date).getTime(), t1 = new Date(points[points.length - 1].date).getTime();
+  const x = (d) => (t1 === t0 ? (P.l + W - P.r) / 2 : P.l + ((new Date(d).getTime() - t0) / (t1 - t0)) * (W - P.l - P.r));
+  const y = (k) => P.t + ((hi - k) / (hi - lo)) * (H - P.t - P.b);
+  const step = Math.max(1, Math.ceil((hi - lo) / 4));
+  hi = lo + step * 4;
+  const ticks = Array.from({ length: 5 }, (_, i) => lo + step * i);
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p.kg).toFixed(1)}`).join(" ");
+  const labels = [points[0], points[Math.floor((points.length - 1) / 2)], points[points.length - 1]].filter((p, i, a) => a.indexOf(p) === i);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }}>
+      {ticks.map((t) => (
+        <g key={t}>
+          <line x1={P.l} x2={W - P.r} y1={y(t)} y2={y(t)} stroke={C.line} strokeWidth="1" />
+          <text x={P.l - 6} y={y(t) + 4} textAnchor="end" fontSize="12" fill={C.inkSoft}>{t}</text>
+        </g>
+      ))}
+      {goal ? (
+        <g>
+          <line x1={P.l} x2={W - P.r} y1={y(goal)} y2={y(goal)} stroke={C.yellow} strokeWidth="2" strokeDasharray="6 5" />
+          <text x={W - P.r} y={y(goal) - 5} textAnchor="end" fontSize="12" fill="#9A7A00" fontWeight="700">목표 {goal}kg</text>
+        </g>
+      ) : null}
+      <path d={path} fill="none" stroke={C.forestMid} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+      {points.map((p) => (
+        <circle key={p.date} cx={x(p.date)} cy={y(p.kg)} r={points.length > 40 ? 2 : 4} fill={p.src === "인바디" ? C.yellow : C.forestMid} stroke="#fff" strokeWidth="1.5" />
+      ))}
+      {labels.map((p, i) => (
+        <text key={p.date} x={x(p.date)} y={H - 8} textAnchor={labels.length === 1 ? "middle" : i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"} fontSize="12" fill={C.inkSoft}>
+          {p.date.slice(2).replace(/-/g, ".")}
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+const RANGES = [
+  { key: "1m", label: "1개월", days: 31 },
+  { key: "3m", label: "3개월", days: 92 },
+  { key: "1y", label: "1년", days: 366 },
+  { key: "all", label: "전체", days: 0 },
+];
+
+function WeightTab({ data, onAdd, onRemove, onGoal }) {
+  const [form, setForm] = useState({ date: todayStr(), kg: "", note: "" });
+  const [range, setRange] = useState("3m");
+  const [g, setG] = useState("");
+  const all = weightSeries(data);
+  const days = RANGES.find((r) => r.key === range).days;
+  const cutoff = days ? localDate(new Date(Date.now() - days * 86400000)) : "";
+  const pts = all.filter((p) => !cutoff || p.date >= cutoff);
+  const goal = Number((data.settings || {}).weightGoal || 0);
+  const last = all[all.length - 1];
+  const first = pts[0];
+  const diff = last && first ? Math.round((last.kg - first.kg) * 10) / 10 : 0;
+  const list = [...(data.weight || [])].sort((a, b) => b.date.localeCompare(a.date));
+
+  const submit = () => {
+    if (!Number(form.kg)) return;
+    onAdd({ date: form.date, kg: String(Number(form.kg)), note: form.note });
+    setForm({ date: todayStr(), kg: "", note: "" });
+  };
+  const stat = (label, val, color) => (
+    <div className="flex-1 rounded-xl px-3 py-2" style={{ background: C.ivory, minWidth: 90 }}>
+      <div style={{ fontSize: 11, color: C.inkSoft }}>{label}</div>
+      <div style={{ fontSize: 18, fontWeight: 900, color: color || C.ink }}>{val}</div>
+    </div>
+  );
+
+  return (
+    <div>
+      <SectionHeader title="체중" sub="체중을 기록하고 변화를 그래프로 봐요 (인바디 체중도 함께 표시)" />
+      <Card>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <Field label="날짜"><input type="date" className={inputCls} style={inputStyle} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+          <Field label="체중(kg)"><input type="number" inputMode="decimal" step="0.1" placeholder="예: 58.2" className={inputCls} style={inputStyle} value={form.kg} onChange={(e) => setForm({ ...form, kg: e.target.value })} /></Field>
+          <Field label="메모"><input className={inputCls} style={inputStyle} placeholder="아침 공복 등" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
+        </div>
+        <button onClick={submit} className="mt-3 flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md text-white" style={{ background: C.teal }}>
+          <Plus size={14} /> 체중 기록
+        </button>
+      </Card>
+
+      <Card style={{ marginTop: 12 }}>
+        <div className="flex gap-2 flex-wrap">
+          {stat("지금", last ? `${last.kg.toFixed(1)}kg` : "—")}
+          {stat(`${RANGES.find((r) => r.key === range).label} 변화`, first && last ? `${diff > 0 ? "+" : ""}${diff}kg` : "—", diff < 0 ? C.forestMid : diff > 0 ? C.alert : C.ink)}
+          {stat("목표까지", goal && last ? `${Math.round((last.kg - goal) * 10) / 10}kg` : "목표 없음")}
+        </div>
+        <div className="flex gap-1.5 mt-3">
+          {RANGES.map((r) => (
+            <button key={r.key} onClick={() => setRange(r.key)} className="px-2.5 py-1 rounded-full text-xs" style={{ background: range === r.key ? C.forestMid : C.tealSoft, color: range === r.key ? C.cream : C.forestMid, fontWeight: 700 }}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3"><WeightChart points={pts} goal={goal} /></div>
+        <div className="flex items-center gap-3 mt-1" style={{ fontSize: 11, color: C.inkSoft }}>
+          <span className="flex items-center gap-1"><span style={{ width: 8, height: 8, borderRadius: 9, background: C.forestMid, display: "inline-block" }} /> 체중 기록</span>
+          <span className="flex items-center gap-1"><span style={{ width: 8, height: 8, borderRadius: 9, background: C.yellow, display: "inline-block" }} /> 인바디</span>
+        </div>
+        <div className="flex items-center gap-2 mt-3 flex-wrap" style={{ fontSize: 13 }}>
+          <span style={{ color: C.ink }}>목표 체중 <b>{goal ? `${goal}kg` : "없음"}</b></span>
+          <input type="number" inputMode="decimal" step="0.1" placeholder="예: 55" value={g} onChange={(e) => setG(e.target.value)} className={inputCls} style={{ ...inputStyle, width: 90 }} />
+          <button onClick={() => { if (Number(g) > 20) { onGoal(Number(g)); setG(""); } }} className="px-3 py-1.5 rounded-md text-sm text-white" style={{ background: C.teal }}>목표 정하기</button>
+          {goal ? <button onClick={() => onGoal(0)} className="text-xs underline" style={{ color: C.inkSoft }}>목표 지우기</button> : null}
+        </div>
+      </Card>
+
+      <div className="mt-4">
+        {list.length === 0 ? (
+          <EmptyState text="아직 체중 기록이 없어요" />
+        ) : (
+          list.map((w) => (
+            <RowItem key={w.id} onDelete={() => onRemove(w.id)}>
+              <div className="flex items-center gap-3 text-sm">
+                <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: C.inkSoft, fontSize: 12 }}>{w.date}</span>
+                <span style={{ fontWeight: 700, color: C.ink }}>{w.kg}kg</span>
+                {w.note && <span style={{ color: C.inkSoft }} className="truncate">— {w.note}</span>}
+              </div>
+            </RowItem>
+          ))
+        )}
       </div>
     </div>
   );
