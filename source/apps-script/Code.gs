@@ -5,6 +5,8 @@
  *          health-data.json 에 저장하고, 다른 기기(폰·PC)에서 다시 꺼내 줍니다.
  *          하루 한 번 「백업」 폴더에 날짜별 사본도 남깁니다(최근 60개 유지).
  *          파일은 비공개라 나만 볼 수 있어요.
+ *          병원 진료 예정일은 내 구글 캘린더에 종일 일정으로 넣고,
+ *          전날 오전 9시에 알림이 오게 합니다(일정을 바꾸거나 지우면 캘린더도 따라 바뀜).
  *
  * 처음 한 번:
  *   1) 위 메뉴에서 함수 setup 을 골라 ▶실행 → 권한 허용
@@ -56,6 +58,7 @@ function doPost(e) {
           const f = findByName_(folder, DATA_FILE);
           if (f) f.setContent(text); else folder.createFile(DATA_FILE, text, 'application/json');
           dailyBackup_(text);
+          try { syncCalendar_((req.data && req.data.hospital) || []); } catch (e) { Logger.log('캘린더: ' + e); }
         } finally {
           lock.releaseLock();
         }
@@ -81,6 +84,42 @@ function dailyBackup_(text) {
   while (it.hasNext()) files.push(it.next());
   files.sort((a, b) => b.getName().localeCompare(a.getName()));
   files.slice(KEEP_BACKUPS).forEach(x => x.setTrashed(true));
+}
+
+// 병원 진료 예정일 → 구글 캘린더 (전날 오전 9시 알림)
+function syncCalendar_(list) {
+  const props = PropertiesService.getScriptProperties();
+  const map = JSON.parse(props.getProperty('CAL') || '{}'); // 항목 id → { e: 일정 id, k: 내용 }
+  const cal = CalendarApp.getDefaultCalendar();
+  const seen = {};
+  list.forEach(function (h) {
+    if (!h || !h.id || !/^\d{4}-\d{2}-\d{2}$/.test(h.nextVisit || '')) return;
+    seen[h.id] = true;
+    const title = '🏥 ' + (h.hospitalName || '병원') + (h.department ? ' ' + h.department : '') + ' 진료';
+    const sig = h.nextVisit + '|' + title + '|' + (h.memo || '');
+    const old = map[h.id];
+    if (old && old.k === sig) return;
+    if (old) { try { const ev = cal.getEventById(old.e); if (ev) ev.deleteEvent(); } catch (e) {} }
+    const d = h.nextVisit.split('-').map(Number);
+    const ev = cal.createAllDayEvent(title, new Date(d[0], d[1] - 1, d[2]), { description: (h.memo || '') + '\n(건강차트에서 자동 등록)' });
+    ev.removeAllReminders();
+    ev.addPopupReminder(15 * 60); // 종일 일정 시작(0시) 15시간 전 = 전날 오전 9시
+    map[h.id] = { e: ev.getId(), k: sig };
+  });
+  Object.keys(map).forEach(function (id) {
+    if (seen[id]) return;
+    try { const ev = cal.getEventById(map[id].e); if (ev) ev.deleteEvent(); } catch (e) {}
+    delete map[id];
+  });
+  props.setProperty('CAL', JSON.stringify(map));
+}
+
+// 앱스 스크립트 편집기에서 한 번 실행해 캘린더 권한을 허용하고, 지금 저장된 진료 일정을 캘린더에 넣어요
+function setupCalendar() {
+  const f = findByName_(rootFolder_(), DATA_FILE);
+  const data = f ? JSON.parse(f.getBlob().getDataAsString() || '{}') : {};
+  syncCalendar_((data && data.hospital) || []);
+  Logger.log('캘린더 연결 끝! 진료 일정 ' + ((data && data.hospital) || []).filter(function (h) { return h && h.nextVisit; }).length + '건');
 }
 
 function rootFolder_() {

@@ -15,7 +15,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { searchFoods } from "./foods.js";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown, CalendarClock
 } from "lucide-react";
 
 /* ---------- design tokens (NAITE 채널 대표색) ---------- */
@@ -1363,6 +1363,21 @@ function InBodyTab({ data, onAdd, onRemove }) {
 
 /* ---------- hospital ---------- */
 
+// 구글 캘린더 일정 만들기 화면 (종일 일정). 알림은 캘린더 화면에서 「1일 전」으로 골라요.
+function calLink(h) {
+  const d = String(h.nextVisit).replace(/-/g, "");
+  const n = new Date(h.nextVisit);
+  n.setDate(n.getDate() + 1);
+  const e = n.toISOString().slice(0, 10).replace(/-/g, "");
+  const q = new URLSearchParams({
+    action: "TEMPLATE",
+    text: `🏥 ${h.hospitalName || "병원"}${h.department ? " " + h.department : ""} 진료`,
+    dates: `${d}/${e}`,
+    details: `${h.memo || ""}\n(건강차트에서 추가)`,
+  });
+  return "https://calendar.google.com/calendar/render?" + q.toString();
+}
+
 function HospitalTab({ data, onAdd, onRemove }) {
   const [form, setForm] = useState({ hospitalName: "", department: "", cycleMonths: "", lastVisit: todayStr(), nextVisit: "", memo: "" });
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -1376,6 +1391,14 @@ function HospitalTab({ data, onAdd, onRemove }) {
   return (
     <div>
       <SectionHeader title="병원 진료 주기" sub="정기 진료 병원과 다음 방문일을 관리해요" />
+      <div className="mb-3 px-3 py-2.5 rounded-xl flex items-start gap-2" style={{ background: C.yellowSoft, color: C.forestDeep, fontSize: 12, lineHeight: 1.6 }}>
+        <CalendarClock size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+        <span>
+          {drv.on
+            ? "다음 방문 예정일을 넣으면 내 구글 캘린더에 자동으로 등록되고, 전날 오전 9시에 폰으로 알림이 와요. (설정 안내의 「캘린더 알림 켜기」를 한 번 해 두셔야 해요)"
+            : "구글 드라이브를 연결하면 다음 방문 예정일이 구글 캘린더에 자동 등록되고 전날 오전 9시에 알림이 와요. 연결 전에는 아래 「캘린더에 추가」로 직접 넣을 수 있어요."}
+        </span>
+      </div>
       <Card>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Field label="병원명"><input className={inputCls} style={inputStyle} value={form.hospitalName} onChange={set("hospitalName")} /></Field>
@@ -1395,14 +1418,19 @@ function HospitalTab({ data, onAdd, onRemove }) {
         ) : (
           data.map((h) => (
             <RowItem key={h.id} onDelete={() => onRemove(h.id)}>
-              <div className="flex items-center gap-3 text-sm">
+              <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-sm">
                 <span className="px-1.5 py-0.5 rounded text-xs shrink-0" style={{ background: C.alertSoft, color: C.alert, fontFamily: "'IBM Plex Mono', monospace" }}>
                   {ddayLabel(dday(h.nextVisit))}
                 </span>
-                <span style={{ fontWeight: 700, color: C.ink }}>{h.hospitalName}</span>
+                <span style={{ fontWeight: 700, color: C.ink, whiteSpace: "nowrap" }}>{h.hospitalName}</span>
                 <span style={{ color: C.inkSoft }}>{h.department} · {h.cycleMonths}개월 주기 · 다음 {h.nextVisit || "미정"}</span>
               </div>
               {h.memo && <div className="text-xs mt-1 pl-0.5" style={{ color: C.inkSoft }}>{h.memo}</div>}
+              {h.nextVisit && !drv.on && (
+                <a href={calLink(h)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1.5 text-xs px-2 py-1 rounded-md border" style={{ borderColor: C.line, color: C.forestMid }}>
+                  <CalendarClock size={12} /> 캘린더에 추가
+                </a>
+              )}
             </RowItem>
           ))
         )}
