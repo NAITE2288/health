@@ -15,7 +15,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { searchFoods } from "./foods.js";
 import {
   Activity, Utensils, Stethoscope, ShieldCheck, LayoutDashboard,
-  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown, CalendarClock
+  Plus, Trash2, Loader2, HeartPulse, Upload, Moon, Scale, HelpCircle, Cloud, CloudOff, RefreshCw, Smartphone, ChevronDown, CalendarClock, Droplet
 } from "lucide-react";
 
 /* ---------- design tokens (NAITE 채널 대표색) ---------- */
@@ -84,10 +84,13 @@ const emptyData = () => ({
   inbody: [],
   hospital: [],
   insurance: [],
+  water: [],
 });
 
 const uid = () => Math.random().toString(36).slice(2, 10);
-const todayStr = () => new Date().toISOString().slice(0, 10);
+// 이 기기 시간(한국) 기준 날짜. toISOString은 UTC라 아침 9시 전엔 어제 날짜가 됐음.
+const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayStr = () => localDate(new Date());
 
 function sleepHours(bedTime, wakeTime) {
   if (!bedTime || !wakeTime) return "";
@@ -148,7 +151,11 @@ async function readExcel(file) {
   return out;
 }
 
-const sig = (key, item) => JSON.stringify(Object.keys(Object.values(SHEET_MAPS).find((m) => m.key === key).fields).map((k) => String(item[k] ?? "")));
+const sig = (key, item) => {
+  const m = Object.values(SHEET_MAPS).find((x) => x.key === key);
+  if (!m) return JSON.stringify(Object.entries(item).filter(([k]) => k !== "id").sort());
+  return JSON.stringify(Object.keys(m.fields).map((k) => String(item[k] ?? "")));
+};
 
 function mergeData(cur, inc) {
   const next = { ...cur };
@@ -203,7 +210,10 @@ function mergeSync(a, b) {
   a = a || {}; b = b || {};
   const deleted = Array.from(new Set([...(a.deleted || []), ...(b.deleted || [])])).slice(-2000);
   const del = new Set(deleted);
-  const out = { ...emptyData(), deleted };
+  // 설정(물 목표 등)은 나중에 바꾼 쪽이 이김
+  const sa = a.settings || {}, sb = b.settings || {};
+  const settings = String(sb.at || "") > String(sa.at || "") ? sb : sa;
+  const out = { ...emptyData(), deleted, settings };
   Object.keys(emptyData()).forEach((k) => {
     const seen = new Set();
     const arr = [];
@@ -219,8 +229,8 @@ function mergeSync(a, b) {
 }
 
 const sameData = (a, b) =>
-  JSON.stringify([...Object.keys(emptyData()), "deleted"].map((k) => (a && a[k]) || [])) ===
-  JSON.stringify([...Object.keys(emptyData()), "deleted"].map((k) => (b && b[k]) || []));
+  JSON.stringify([...Object.keys(emptyData()), "deleted", "settings"].map((k) => (a && a[k]) || [])) ===
+  JSON.stringify([...Object.keys(emptyData()), "deleted", "settings"].map((k) => (b && b[k]) || []));
 
 const countAll = (d) => Object.keys(emptyData()).reduce((n, k) => n + ((d && d[k]) || []).length, 0);
 const hhmm = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
@@ -545,6 +555,10 @@ export default function HealthManager() {
     setNotice({ ok: true, text: "연결을 끊었어요. 드라이브에 저장된 기록은 그대로 남아 있어요." });
   };
 
+  const setWaterGoal = (ml) =>
+    persist({ ...dataRef.current, settings: { ...(dataRef.current.settings || {}), waterGoal: ml || 0, at: new Date().toISOString() } });
+  const addWater = (ml) => addItem("water", { date: todayStr(), time: nowHM(), ml: String(ml) });
+
   const addItem = (key, item) => {
     const arr = [{ id: uid(), ...item }, ...dataRef.current[key]];
     if (DATE_KEYS.includes(key)) arr.sort(byDateDesc);
@@ -584,6 +598,7 @@ export default function HealthManager() {
     { key: "exercise", label: "운동 기록", icon: Activity },
     { key: "diet", label: "식단 기록", icon: Utensils },
     { key: "sleep", label: "수면 기록", icon: Moon },
+    { key: "water", label: "물 섭취", icon: Droplet },
     { key: "inbody", label: "인바디", icon: Scale },
     { key: "checkup", label: "건강검진", icon: Stethoscope },
     { key: "hospital", label: "병원 진료", icon: HeartPulse },
@@ -771,10 +786,18 @@ export default function HealthManager() {
         }
       >
         {tab === "dashboard" && (
-          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} sync={sync} />
+          <Dashboard data={data} nextHospital={nextHospital} nextInsurance={nextInsurance} weekExercise={weekExercise} weekSleep={weekSleep} sync={sync} onWater={addWater} openWater={() => setTab("water")} />
         )}
         {tab === "exercise" && <ExerciseTab data={data.exercise} onAdd={(i) => addItem("exercise", i)} onRemove={(id) => removeItem("exercise", id)} />}
         {tab === "diet" && <DietTab data={data.diet} onAdd={(i) => addItem("diet", i)} onRemove={(id) => removeItem("diet", id)} />}
+        {tab === "water" && (
+          <WaterTab
+            data={data}
+            onAdd={(i) => addItem("water", i)}
+            onRemove={(id) => removeItem("water", id)}
+            onGoal={setWaterGoal}
+          />
+        )}
         {tab === "sleep" && <SleepTab data={data.sleep} onAdd={(i) => addItem("sleep", i)} onRemove={(id) => removeItem("sleep", id)} />}
         {tab === "inbody" && <InBodyTab data={data.inbody} onAdd={(i) => addItem("inbody", i)} onRemove={(id) => removeItem("inbody", id)} />}
         {tab === "checkup" && <CheckupTab data={data.checkups} onAdd={(i) => addItem("checkups", i)} onRemove={(id) => removeItem("checkups", id)} />}
@@ -828,7 +851,7 @@ const chip = { display: "inline-block", fontSize: 11, padding: "2px 9px", border
 const ddayStyle = { display: "inline-block", fontSize: 24, fontWeight: 500, fontFamily: "'IBM Plex Mono', monospace", color: C.forestDeep, background: C.yellow, padding: "2px 12px", borderRadius: 10, lineHeight: 1.3 };
 const dEmpty = (t) => <div style={{ ...small, fontSize: 13, padding: "10px 0" }}>{t}</div>;
 
-function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync }) {
+function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep, sync, onWater, openWater }) {
   const totalMin = weekExercise.reduce((s, e) => s + Number(e.duration || 0), 0);
   const totalKcal = weekExercise.reduce((s, e) => s + Number(e.calories || 0), 0);
   const lastCheckup = data.checkups[0];
@@ -878,6 +901,34 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
           <div style={small}>
             {weekDiet ? `최근 7일 하루 평균 ${weekDiet.avg.toLocaleString()}kcal (${weekDiet.days}일 기록)` : "식단 기록에서 음식을 고르면 자동으로 계산돼요"} · 추정치
           </div>
+        </DashCard>
+
+        <DashCard icon={Droplet} label="오늘 물 섭취" wide>
+          {(() => {
+            const goal = waterGoal(data);
+            const drank = waterOn(data, todayStr());
+            return (
+              <>
+                <div className="flex items-end justify-between gap-2 flex-wrap">
+                  <div style={big}>
+                    {drank.toLocaleString()}
+                    <span style={unit}>/ {goal.toLocaleString()}ml</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {QUICK.map((q) => (
+                      <button key={q.ml} onClick={() => onWater(q.ml)} className="px-2.5 py-1.5 rounded-lg text-xs" style={{ background: C.forestMid, color: C.cream, fontWeight: 700 }}>
+                        +{q.ml}ml
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-2"><WaterBar value={drank} goal={goal} /></div>
+                <button onClick={openWater} style={{ ...small, textDecoration: "underline", background: "none" }}>
+                  {drank >= goal ? "오늘 목표 달성! 기록 보기" : `${(goal - drank).toLocaleString()}ml 남았어요 · 목표·기록 보기`}
+                </button>
+              </>
+            );
+          })()}
         </DashCard>
 
         <DashCard icon={Activity} label="최근 7일 운동">
@@ -952,6 +1003,130 @@ function Dashboard({ data, nextHospital, nextInsurance, weekExercise, weekSleep,
             dEmpty("등록된 보험이 없어요")
           )}
         </DashCard>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- water ---------- */
+
+const WATER_DEFAULT = 1500;
+// 권장: 체중(kg) × 30ml (최근 인바디 체중이 있으면), 없으면 1,500ml. 500ml 단위 아니라 100ml 단위로 반올림.
+function waterRecommend(data) {
+  const w = Number((data.inbody.find((x) => Number(x.weight)) || {}).weight || 0);
+  return w ? { ml: Math.round((w * 30) / 100) * 100, why: `체중 ${w}kg × 30ml` } : { ml: WATER_DEFAULT, why: "기본 권장량" };
+}
+function waterGoal(data) {
+  const g = Number((data.settings || {}).waterGoal || 0);
+  return g || waterRecommend(data).ml;
+}
+const waterOn = (data, date) => (data.water || []).filter((w) => w.date === date).reduce((s, w) => s + Number(w.ml || 0), 0);
+const nowHM = () => new Date().toTimeString().slice(0, 5);
+
+function WaterBar({ value, goal, dark }) {
+  const pct = Math.min(100, Math.round((value / goal) * 100) || 0);
+  return (
+    <div style={{ height: 12, borderRadius: 999, background: dark ? "rgba(255,255,255,0.15)" : C.tealSoft, overflow: "hidden" }}>
+      <div style={{ width: `${pct}%`, height: "100%", borderRadius: 999, background: pct >= 100 ? C.yellow : "#4FA3D9", transition: "width .2s" }} />
+    </div>
+  );
+}
+
+const QUICK = [
+  { ml: 200, label: "1컵 200ml" },
+  { ml: 500, label: "1병 500ml" },
+];
+
+function WaterTab({ data, onAdd, onRemove, onGoal }) {
+  const today = todayStr();
+  const goal = waterGoal(data);
+  const rec = waterRecommend(data);
+  const drank = waterOn(data, today);
+  const [custom, setCustom] = useState("");
+  const [g, setG] = useState("");
+  const todayList = (data.water || []).filter((w) => w.date === today).sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    const key = localDate(d);
+    return { key, label: `${d.getMonth() + 1}/${d.getDate()}`, ml: waterOn(data, key) };
+  });
+  const add = (ml) => ml > 0 && onAdd({ date: today, time: nowHM(), ml: String(ml) });
+  const btn = { background: "#fff", border: `1px solid ${C.line}`, color: C.forestMid, fontWeight: 700 };
+
+  return (
+    <div>
+      <SectionHeader title="물 섭취" sub="마실 때마다 버튼을 눌러 기록해요" />
+      <Card>
+        <div className="flex items-end justify-between flex-wrap gap-2">
+          <div>
+            <div style={{ fontSize: 12, color: C.inkSoft }}>오늘 마신 물</div>
+            <div style={{ fontSize: 30, fontWeight: 900, color: C.ink, letterSpacing: -0.5 }}>
+              {drank.toLocaleString()}
+              <span style={{ fontSize: 14, color: C.inkSoft, fontWeight: 500 }}> / {goal.toLocaleString()}ml</span>
+            </div>
+          </div>
+          <div style={{ fontSize: 13, color: drank >= goal ? C.forestMid : C.inkSoft, fontWeight: 700 }}>
+            {drank >= goal ? "🎉 오늘 목표 달성!" : `${(goal - drank).toLocaleString()}ml 남았어요 (약 ${Math.ceil((goal - drank) / 200)}컵)`}
+          </div>
+        </div>
+        <div className="mt-2"><WaterBar value={drank} goal={goal} /></div>
+        <div className="flex gap-2 mt-3 flex-wrap">
+          {QUICK.map((q) => (
+            <button key={q.ml} onClick={() => add(q.ml)} className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm" style={btn}>
+              <Droplet size={14} color="#4FA3D9" /> +{q.label}
+            </button>
+          ))}
+          <span className="flex items-center gap-1">
+            <input type="number" inputMode="numeric" placeholder="ml" value={custom} onChange={(e) => setCustom(e.target.value)} className={inputCls} style={{ ...inputStyle, width: 80 }} />
+            <button onClick={() => { add(Number(custom)); setCustom(""); }} className="px-3 py-2 rounded-xl text-sm text-white" style={{ background: C.teal }}>추가</button>
+          </span>
+        </div>
+      </Card>
+
+      <Card style={{ marginTop: 12 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: C.ink }}>하루 목표</div>
+        <div className="mt-1" style={{ fontSize: 12, color: C.inkSoft, lineHeight: 1.6 }}>
+          권장량 <b style={{ color: C.ink }}>{rec.ml.toLocaleString()}ml</b> ({rec.why}). 성인 여성은 음식 속 수분을 빼고 물·음료로 하루 1.5~2L 정도가 보통이에요. 콩팥·심장 질환으로 수분 제한을 받는 경우엔 의사 안내를 따르세요.
+        </div>
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <span style={{ fontSize: 13, color: C.ink }}>지금 목표 <b>{goal.toLocaleString()}ml</b></span>
+          <input type="number" inputMode="numeric" placeholder="예: 1800" value={g} onChange={(e) => setG(e.target.value)} className={inputCls} style={{ ...inputStyle, width: 100 }} />
+          <button onClick={() => { if (Number(g) >= 500) { onGoal(Number(g)); setG(""); } }} className="px-3 py-1.5 rounded-md text-sm text-white" style={{ background: C.teal }}>목표 바꾸기</button>
+          {(data.settings || {}).waterGoal ? (
+            <button onClick={() => onGoal(0)} className="text-xs underline" style={{ color: C.inkSoft }}>권장량으로 되돌리기</button>
+          ) : null}
+        </div>
+      </Card>
+
+      <div className="mt-4">
+        <div style={{ fontSize: 13, fontWeight: 700, color: C.ink, margin: "0 4px 6px" }}>최근 7일</div>
+        <div className="flex items-end gap-2 px-1" style={{ height: 110 }}>
+          {week.map((d) => (
+            <div key={d.key} className="flex-1 flex flex-col items-center justify-end" style={{ height: "100%" }}>
+              <div style={{ fontSize: 10, color: C.inkSoft }}>{d.ml ? (d.ml / 1000).toFixed(1) + "L" : ""}</div>
+              <div style={{ width: "70%", height: `${Math.min(100, (d.ml / goal) * 100) * 0.7}%`, minHeight: d.ml ? 4 : 0, borderRadius: 6, background: d.ml >= goal ? C.yellow : "#4FA3D9" }} />
+              <div style={{ fontSize: 11, color: d.key === today ? C.ink : C.inkSoft, fontWeight: d.key === today ? 700 : 400, marginTop: 4 }}>{d.label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-4">
+        <div style={{ fontSize: 13, fontWeight: 700, color: C.ink, margin: "0 4px 4px" }}>오늘 기록</div>
+        {todayList.length === 0 ? (
+          <EmptyState text="아직 오늘 마신 물이 없어요" />
+        ) : (
+          todayList.map((w) => (
+            <RowItem key={w.id} onDelete={() => onRemove(w.id)}>
+              <div className="flex items-center gap-3 text-sm">
+                <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: C.inkSoft, fontSize: 12 }}>{w.time}</span>
+                <Droplet size={14} color="#4FA3D9" />
+                <span style={{ fontWeight: 700, color: C.ink }}>{Number(w.ml).toLocaleString()}ml</span>
+              </div>
+            </RowItem>
+          ))
+        )}
       </div>
     </div>
   );
