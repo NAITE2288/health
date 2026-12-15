@@ -457,14 +457,29 @@ export default function HealthManager() {
         const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         const inc = { ...emptyData(), ...JSON.parse(new TextDecoder().decode(bytes)) };
-        const { next, added } = mergeData(dataRef.current, inc);
+        // replace: [{ key, match: {필드:값}, item }] — 기존 항목을 지우고(삭제 기록) 새 내용으로 바꿔요
+        let base = dataRef.current, changed = 0;
+        (inc.replace || []).forEach(({ key, match, item }) => {
+          const list = base[key] || [];
+          const hit = list.find((x) => Object.entries(match || {}).every(([k, v]) => String(x[k] ?? "") === String(v)));
+          if (!hit) { inc[key] = [...(inc[key] || []), item]; return; }
+          if (sig(key, hit) === sig(key, item)) return;
+          base = { ...base, [key]: list.map((x) => (x.id === hit.id ? { id: uid(), ...item } : x)), deleted: [...(base.deleted || []), hit.id].slice(-2000) };
+          changed++;
+        });
+        if (inc.settings && typeof inc.settings === "object" && !Array.isArray(inc.settings) &&
+            Object.entries(inc.settings).some(([k, v]) => JSON.stringify((base.settings || {})[k]) !== JSON.stringify(v))) {
+          base = { ...base, settings: { ...(base.settings || {}), ...inc.settings, at: new Date().toISOString() } };
+          changed++;
+        }
+        const { next, added } = mergeData(base, inc);
         DATE_KEYS.forEach((k) => next[k].sort(byDateDesc));
         dataRef.current = next;
         setData(next);
         store.set(next);
         history.replaceState(null, "", location.pathname + location.search);
-        if ((inc.insurance || []).length) setTab("insurance");
-        setNotice({ ok: true, text: added ? `${added}건을 넣었어요.` : "이미 들어가 있는 내용이에요." });
+        if ((inc.insurance || []).length || (inc.replace || []).some((r) => r.key === "insurance") || (inc.settings && inc.settings.coverageSummary)) setTab("insurance");
+        setNotice({ ok: true, text: added || changed ? [added && `${added}건을 넣었어요`, changed && `${changed}건을 고쳤어요`].filter(Boolean).join(", ") + "." : "이미 들어가 있는 내용이에요." });
       }
     } catch {
       setNotice({ ok: false, text: "링크 내용을 읽지 못했어요." });
@@ -822,6 +837,7 @@ export default function HealthManager() {
         {tab === "insurance" && (
           <InsuranceTab
             data={data.insurance}
+            summary={(data.settings || {}).coverageSummary}
             onAdd={(i) => addItem("insurance", i)}
             onRemove={(id) => removeItem("insurance", id)}
           />
@@ -1778,11 +1794,79 @@ function HospitalTab({ data, onAdd, onRemove }) {
 
 /* ---------- insurance ---------- */
 
-function InsuranceTab({ data, onAdd, onRemove }) {
+/* 보장 한눈에 보기: settings.coverageSummary = { title, sub, cols:[…], rows:[[분류, 항목, 값…]], notes:[…] } */
+function CoverageSummary({ summary, open, onToggle }) {
+  const cols = summary.cols || ["합계"];
+  const groups = [];
+  summary.rows.forEach((r) => {
+    const g = groups[groups.length - 1];
+    if (g && g.name === r[0]) g.rows.push(r);
+    else groups.push({ name: r[0], rows: [r] });
+  });
+  const none = (v) => !v || v === "x" || v === "-";
+  return (
+    <div className="rounded-2xl mb-3 overflow-hidden" style={{ background: C.ivory, border: `1px solid ${C.line}` }}>
+      <button onClick={onToggle} className="w-full text-left px-4 py-3 flex items-center gap-3">
+        <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 36, height: 36, background: C.yellow, color: C.forest }}>
+          <ShieldCheck size={18} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block" style={{ fontWeight: 800, color: C.ink, fontSize: 15 }}>{summary.title || "내 보장 한눈에"}</span>
+          {summary.sub && <span className="block" style={{ color: C.inkSoft, fontSize: 12 }}>{summary.sub}</span>}
+        </span>
+        <ChevronDown size={16} color={C.inkSoft} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+      </button>
+      {open && (
+        <div className="px-3 pb-3">
+          <div className="rounded-xl overflow-hidden" style={{ background: "#fff", border: `1px solid ${C.line}` }}>
+            {groups.map((g) => (
+              <div key={g.name}>
+                <div className="px-3 pt-2.5 pb-1" style={{ fontWeight: 800, color: C.forestMid, fontSize: 12, background: C.paper }}>{g.name}</div>
+                {g.rows.map((r, k) => {
+                  const tot = r[1 + cols.length];
+                  const parts = cols.slice(0, -1).map((c, j) => [c, r[2 + j]]);
+                  return (
+                    <div key={k} className="px-3 py-2" style={{ borderTop: `1px solid ${C.line}` }}>
+                      <div className={String(r[1]).length + String(tot || "").length > 22 ? "" : "flex items-start justify-between gap-3"}>
+                        <span className="block" style={{ fontSize: 13, color: C.ink, fontWeight: 600 }}>{r[1]}</span>
+                        <span className="block text-right" style={{ fontSize: 13, color: none(tot) ? "#B9B2A2" : C.ink, fontWeight: none(tot) ? 500 : 800, whiteSpace: "pre-line" }}>
+                          {none(tot) ? "보장 없음" : tot}
+                        </span>
+                      </div>
+                      {!none(tot) && parts.length > 0 && (
+                        <div className="flex flex-wrap gap-x-3 mt-0.5" style={{ fontSize: 11, color: C.inkSoft }}>
+                          {parts.map(([c, v]) => (
+                            <span key={c}>{c} {none(v) ? "—" : String(v).replace(/\n/g, " · ")}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          {(summary.notes || []).length > 0 && (
+            <div className="mt-2 px-1">
+              {summary.notes.map((n, k) => (
+                <div key={k} className="flex gap-1.5" style={{ fontSize: 12, color: C.inkSoft, lineHeight: 1.6 }}>
+                  <span style={{ color: C.forestMid }}>•</span><span>{n}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InsuranceTab({ data, summary, onAdd, onRemove }) {
   const empty = { company: "", productName: "", type: "", premium: "", paymentDay: "", renewalDate: "", coverage: "" };
   const [form, setForm] = useState(empty);
   const [open, setOpen] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [showSum, setShowSum] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const total = data.reduce((s, i) => s + Number(i.premium || 0), 0);
 
@@ -1812,6 +1896,10 @@ function InsuranceTab({ data, onAdd, onRemove }) {
             ))}
           </div>
         </div>
+      )}
+
+      {summary && Array.isArray(summary.rows) && summary.rows.length > 0 && (
+        <CoverageSummary summary={summary} open={showSum} onToggle={() => setShowSum(!showSum)} />
       )}
 
       {data.length === 0 ? (

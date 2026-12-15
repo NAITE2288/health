@@ -1,6 +1,6 @@
 // 서비스 워커: 설치 + 인터넷 없이도 열리게 (건강 기록은 여기 아닌 브라우저 저장소에 있음)
-const CACHE = 'health-BTar2EwejsCKUROO';
-const SHELL = ["./","./index.html","./manifest.webmanifest","./assets/index-BTar2Ewe.js","./assets/index-CKUROOIZ.css","./assets/xlsx-Cznzrv2E.js","./icons/apple-touch-icon.png","./icons/favicon.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-512.png"];
+const CACHE = 'health-BK9G8sqdjsDGi8UR';
+const SHELL = ["./","./index.html","./manifest.webmanifest","./assets/index-BK9G8sqd.js","./assets/index-DGi8URqS.css","./assets/xlsx-Cznzrv2E.js","./icons/apple-touch-icon.png","./icons/favicon.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-512.png"];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
