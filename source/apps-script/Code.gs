@@ -138,3 +138,70 @@ function findByName_(folder, name) {
 function out_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
+
+/* ---------- 링크 내용을 드라이브 기록에 바로 반영 (편집기에서 직접 실행) ----------
+ * 「건강차트」 폴더에 넣은 가장 최근 「…링크.txt」(https://…/health/#add=… 한 줄)를 읽어
+ * 앱에서 링크를 연 것과 똑같이 health-data.json에 반영해요. 실행 전 백업을 남겨요.
+ * 폰·PC 앱은 다음에 열 때 드라이브에서 받아 와요.
+ */
+function 링크반영() {
+  const folder = rootFolder_();
+  let file = null;
+  const it = folder.getFiles();
+  while (it.hasNext()) {
+    const f = it.next();
+    if (!/링크\.txt$/.test(f.getName())) continue;
+    if (!file || f.getDateCreated() > file.getDateCreated()) file = f;
+  }
+  if (!file) throw new Error('「…링크.txt」 파일이 없어요');
+  const m = file.getBlob().getDataAsString().trim().match(/#add=([A-Za-z0-9_-]+)/);
+  if (!m) throw new Error('링크 형식이 아니에요: ' + file.getName());
+  const inc = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(m[1] + '==='.slice((m[1].length + 3) % 4))).getDataAsString());
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const df = findByName_(folder, DATA_FILE);
+    const before = df ? df.getBlob().getDataAsString() : '{}';
+    backupFolder_().createFile('링크반영전_' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd_HHmmss') + '.json', before, 'application/json');
+    const data = JSON.parse(before || '{}');
+    data.deleted = data.deleted || [];
+    const uid = function () { return Utilities.getUuid(); };
+    const same = function (a, b) {
+      return Object.keys(b).every(function (k) { return k === 'id' || String(a[k] == null ? '' : a[k]) === String(b[k] == null ? '' : b[k]); });
+    };
+    const log = [];
+    (inc.replace || []).forEach(function (r) {
+      const list = data[r.key] = data[r.key] || [];
+      const hit = list.filter(function (x) {
+        return Object.keys(r.match || {}).every(function (k) { return String(x[k] == null ? '' : x[k]) === String(r.match[k]); });
+      })[0];
+      const item = Object.assign({ id: uid() }, r.item);
+      if (!hit) { list.push(item); log.push('추가 ' + (item.company || '') + ' ' + (item.productName || '')); return; }
+      if (same(hit, r.item)) return;
+      list[list.indexOf(hit)] = item;
+      data.deleted.push(hit.id);
+      log.push('고침 ' + (item.company || '') + ' ' + (item.productName || ''));
+    });
+    Object.keys(inc).forEach(function (k) {
+      if (k === 'replace' || k === 'settings' || !Array.isArray(inc[k])) return;
+      const list = data[k] = data[k] || [];
+      inc[k].forEach(function (x) {
+        if (list.some(function (y) { return same(y, x); })) return;
+        list.push(Object.assign({ id: uid() }, x));
+        log.push('추가 ' + k);
+      });
+    });
+    if (inc.settings) {
+      data.settings = Object.assign({}, data.settings || {}, inc.settings, { at: new Date().toISOString() });
+      log.push('설정 ' + Object.keys(inc.settings).join(','));
+    }
+    data.savedAt = new Date().toISOString();
+    const text = JSON.stringify(data);
+    if (df) df.setContent(text); else folder.createFile(DATA_FILE, text, 'application/json');
+    Logger.log('반영 끝 (' + file.getName() + '): ' + log.join(' / '));
+    if (data.insurance) Logger.log('보험 ' + data.insurance.length + '건, 월 ' + data.insurance.reduce(function (s, i) { return s + Number(i.premium || 0); }, 0) + '원');
+  } finally {
+    lock.releaseLock();
+  }
+}
